@@ -203,3 +203,26 @@ def test_printer_detail_hides_filter_noise():
     assert printer_detail(st, noisy) == "CUPS: pending; printer stopped (paused)"
     admin = {"state": "stopped", "reasons": ["paused"], "message": "Toner wird getauscht"}
     assert printer_detail(st, admin).endswith(": Toner wird getauscht")
+
+
+def test_from_address_with_display_name(monkeypatch, tmp_path):
+    import smtplib
+
+    from unit.helpers import make_cfg
+
+    from app import mailer
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def starttls(self, **k): pass
+        def login(self, *a): pass
+        def send_message(self, msg): sent.append(msg)
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    cfg = make_cfg(tmp_path, FROM_ADDRESS="Drucker <drucker@kernehome.example>")
+    assert mailer.send_mail(cfg, ALICE, "s", "<p>x</p>", LOG)
+    assert sent[0]["From"] == "Drucker <drucker@kernehome.example>"
+    assert sent[0]["Message-ID"].endswith("@kernehome.example>")
+    assert ">>" not in sent[0]["Message-ID"]

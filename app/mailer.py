@@ -6,7 +6,7 @@ import smtplib
 import ssl
 import urllib.request
 from email.message import EmailMessage
-from email.utils import formatdate, make_msgid
+from email.utils import formatdate, make_msgid, parseaddr
 
 from app.templates_engine import html_to_text
 
@@ -22,7 +22,9 @@ def send_mail(cfg, to_email: str, subject: str, body: str, logger, *, in_reply_t
     msg["From"] = cfg.from_address
     msg["To"] = to_email
     msg["Date"] = formatdate(localtime=True)
-    msg["Message-ID"] = make_msgid(domain=(cfg.from_address.rsplit("@", 1)[-1] or None))
+    # FROM_ADDRESS may contain a display name: "Drucker <drucker@example.com>"
+    from_domain = parseaddr(cfg.from_address)[1].rpartition("@")[2]
+    msg["Message-ID"] = make_msgid(domain=from_domain or None)
     # Avoid mail loops with other auto-responders (RFC 3834)
     msg["Auto-Submitted"] = "auto-replied" if in_reply_to else "auto-generated"
     if in_reply_to:
