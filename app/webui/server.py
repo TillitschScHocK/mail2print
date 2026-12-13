@@ -28,9 +28,12 @@ BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 PRINT_TPLS_DIR = Path(cfg.templates_dir)
 LOG_FILE = Path(cfg.log_file)
-STATIC_DIR.mkdir(parents=True, exist_ok=True)
+try:  # created in the image; the app user may not be allowed to create it
+    STATIC_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    pass
 
-app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR), check_dir=False), name="static")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
 _db = None

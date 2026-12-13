@@ -35,7 +35,7 @@ COPY entrypoint.sh /entrypoint.sh
 # Strip CR in case the build context was checked out with CRLF (Windows)
 RUN sed -i 's/\r$//' /entrypoint.sh \
  && chmod +x /entrypoint.sh \
- && mkdir -p /app/data /app/logs /app/templates
+ && mkdir -p /app/data /app/logs /app/templates /app/app/webui/static
 
 EXPOSE 635
 
