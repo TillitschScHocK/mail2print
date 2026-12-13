@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{% block title %}email2Print{% endblock %} — Admin</title>
+  <title>{% block title %}mail2print{% endblock %} — Admin</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -114,6 +114,9 @@
     }
     .badge-success,
     .badge-failed,
+    .badge-skipped,
+    .badge-unknown,
+    .badge-pending,
     .badge-active {
       display: inline-flex;
       align-items: center;
@@ -129,6 +132,15 @@
     .badge-failed {
       background: rgb(255 228 230);
       color: rgb(190 24 93);
+    }
+    .badge-skipped {
+      background: rgb(243 244 246);
+      color: rgb(75 85 99);
+    }
+    .badge-unknown,
+    .badge-pending {
+      background: rgb(254 243 199);
+      color: rgb(146 64 14);
     }
     .badge-active {
       background: rgb(224 231 255);
@@ -160,6 +172,15 @@
       background: rgb(136 19 55 / 0.5);
       color: rgb(251 113 133);
     }
+    html.dark .badge-skipped {
+      background: rgb(55 65 81 / 0.5);
+      color: rgb(209 213 219);
+    }
+    html.dark .badge-unknown,
+    html.dark .badge-pending {
+      background: rgb(120 53 15 / 0.5);
+      color: rgb(252 211 77);
+    }
     html.dark .badge-active {
       background: rgb(49 46 129 / 0.5);
       color: rgb(165 180 252);
@@ -183,7 +204,7 @@
         </svg>
       </div>
       <div class="overflow-hidden">
-        <div class="text-white font-bold text-base leading-tight truncate">email2Print</div>
+        <div class="text-white font-bold text-base leading-tight truncate">mail2print</div>
         <div class="text-indigo-300 text-xs">Admin Panel</div>
       </div>
     </div>
@@ -240,7 +261,7 @@
         </svg>
         <span id="dark-label">Dark Mode</span>
       </button>
-      <div class="px-3 py-2 text-indigo-400 text-xs">email2Print &copy; 2025</div>
+      <div class="px-3 py-2 text-indigo-400 text-xs">mail2print</div>
     </div>
   </aside>
 
@@ -256,7 +277,7 @@
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/>
         </svg>
       </button>
-      <span class="font-semibold text-sm text-gray-700 dark:text-gray-200">{% block page_title %}email2Print{% endblock %}</span>
+      <span class="font-semibold text-sm text-gray-700 dark:text-gray-200">{% block page_title %}mail2print{% endblock %}</span>
       <div class="flex-1"></div>
       <span class="flex items-center gap-1.5 text-xs text-emerald-500 font-medium">
         <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
