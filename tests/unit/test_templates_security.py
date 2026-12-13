@@ -141,3 +141,19 @@ def test_install_templates_upgrades_only_untouched(tmp_path):
     assert "jobs" in (dst / "default.j2").read_text(encoding="utf-8")         # kept + upgraded (may be configured)
     assert not (data / "active_template.txt").exists()                         # stale override set aside
     assert (data / "active_template.txt.bak").read_text() == "default.html"
+
+
+def test_sender_auth_gmail_format():
+    import email
+    raw = (b"Authentication-Results: mx.google.com;\r\n"
+           b"       dkim=pass header.i=@kernehome.example header.s=s1 header.b=AbC123;\r\n"
+           b"       spf=pass (google.com: domain of max@kernehome.example designates 1.2.3.4 as permitted sender)"
+           b" smtp.mailfrom=max@kernehome.example;\r\n"
+           b"       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=kernehome.example\r\n"
+           b"From: Max <max@kernehome.example>\r\nSubject: x\r\n\r\nbody")
+    msg = email.message_from_bytes(raw)
+    assert check_sender_auth(msg, "max@kernehome.example", "mx.google.com")[0]
+    assert not check_sender_auth(msg, "boss@other.example", "mx.google.com")[0]
+    spoofed = email.message_from_bytes(raw.replace(b"dkim=pass", b"dkim=none").replace(b"spf=pass", b"spf=softfail")
+                                       .replace(b"dmarc=pass", b"dmarc=fail"))
+    assert not check_sender_auth(spoofed, "max@kernehome.example", "mx.google.com")[0]
