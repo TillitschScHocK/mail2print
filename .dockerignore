@@ -1,0 +1,10 @@
+# Keep the build context close to a clean checkout, so local builds behave
+# like builds on the server (an untracked app/webui/static hid a bug once).
+.git
+test-output
+**/__pycache__
+.pytest_cache
+.ruff_cache
+app/webui/static
+tests
+docs
