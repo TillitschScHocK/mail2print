@@ -1,126 +1,47 @@
-# Mail2Print
+<div align="center">
 
-Mail2Print watches an email inbox, prints the attachments through CUPS and sends the sender **one summary
-confirmation per email** listing every file and what happened to it (printed / failed with reason /
-skipped with reason / status unknown).
+# 🖨️ mail2print
 
-It ships with a ready-to-run Docker Compose stack that includes CUPS, Avahi for AirPrint service publishing,
-and the Mail2Print app with a web interface.
+**Send an email, get paper.**<br>
+mail2print watches a mailbox, prints the attachments – or the mail itself – and tells you what happened.
 
-## Features
+[![CI](https://github.com/TillitschScHocK/mail2print/actions/workflows/ci.yml/badge.svg)](https://github.com/TillitschScHocK/mail2print/actions/workflows/ci.yml)
+![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)
+![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
+![CUPS](https://img.shields.io/badge/print-CUPS%20%7C%20AirPrint-4c1)
 
-- Monitor an IMAP inbox (SSL, STARTTLS or plain) for new emails.
-- Print PDF, images and – converted with LibreOffice – Word/Excel/PowerPoint/OpenDocument files.
-- Real print status: the CUPS job is followed via IPP until it is *completed*, *aborted* or *canceled*
-  (or `PRINT_TIMEOUT` passes) before the confirmation is sent.
-- One summary confirmation per email in German, English or Spanish (editable Jinja2 templates).
-- Signature logos embedded in the HTML body are not printed.
-- No lost mails: every mail is processed on its own, a broken one is moved aside instead of stopping the loop;
-  duplicates (same `Message-ID`) are not printed twice.
-- Sender allowlist, optional DKIM/SPF/DMARC check, size/count/rate limits.
-- Optional admin email and webhook (Home Assistant, ntfy, …) on problems.
-- **Mail view:** put a keyword (e.g. `#mail`) into the subject when forwarding a mail and the *original* mail
-  is printed as a clean one-page overview (subject, sender, recipients, date, text), followed by its
-  attachments. See [Printing the mail itself](#printing-the-mail-itself-mail-view).
-- Web UI: dashboard, job history, live log, template editor with preview, printer status via IPP,
-  **settings editable in the browser** (applied without restart).
-- Job history in SQLite, rotating logs, Docker `HEALTHCHECK`, runs as non-root user.
+[Quick start](#quick-start) · [How to use it](#how-to-use-it) · [Settings](#settings) · [FAQ](#faq) · [Full reference](docs/GUIDE.md)
 
-## Which mails are printed
+<img src="docs/images/dashboard.png" alt="mail2print dashboard" width="850">
 
-Only **unread** mails in `IMAP_FOLDER` are looked at. After handling, a mail is marked read (or moved to
-`IMAP_PRINTED_FOLDER`/`IMAP_FAILED_FOLDER`). Every handled mail is also remembered by its `Message-ID` in
-`data/mail2print.db`. Tested in the test environment (`tests/e2e/run_e2e_mailview.py`):
+</div>
 
-| Situation | Result |
-|---|---|
-| a mail that is already read when it arrives (e.g. opened in a mail client first) | ignored, nothing printed |
-| mail2print restarts after printing | nothing is printed again |
-| a printed mail is moved back to the inbox / marked unread | recognised as duplicate, not printed again, no second confirmation |
-| mails are deleted in the mailbox | nothing happens; new mails print normally |
-| mail2print was stopped while mails arrived | the unread mails are printed on the next start |
+## ✨ What it does
 
-To print a mail again, send it again (forwarding creates a new `Message-ID`). The memory is kept for
-`JOB_HISTORY_DAYS` (365); a mail that is marked unread after that would be printed again.
+```mermaid
+flowchart LR
+    A["📧 You send or forward<br>a mail to print@…"] --> B["🤖 mail2print<br>checks the inbox"]
+    B --> C["🖨️ Your printer<br>(via CUPS)"]
+    B --> D["✅ Confirmation mail<br>printed / failed / skipped"]
+```
 
-## Printing the mail itself (mail view)
+- 📎 **Prints attachments** – PDF, images, and Word / Excel / PowerPoint / OpenDocument files.
+- 📨 **Prints the mail itself** – put `#mail` in the subject and you get a clean, office-ready page of the
+  *original* mail: sender, recipients, date, subject, text, tables and logos. Invoices look like they do in Gmail.
+- ✅ **Real feedback** – one confirmation per mail that says what actually happened at the printer,
+  not just "sent".
+- 🔒 **Only for you** – allowlist of senders, optional DKIM/SPF/DMARC check, size and rate limits.
+- 🖥️ **Web UI** – dashboard, job history, live log, template editor, and settings you can change in the
+  browser without a restart.
+- 🧠 **Never prints twice** – read mails, restarts or mails moved back into the inbox don't cause reprints.
 
-Set `MAILVIEW_KEYWORD` (in `.env` or in the web UI), e.g. `#mail`. When a sender that is **listed in
-`ALLOWED_SENDERS`** sends a mail whose subject contains the keyword, mail2print prints a clean A4 page of the
-mail, then its attachments:
+<a id="quick-start"></a>
+## 🚀 Quick start
 
-- the header block shows subject, sender, recipients (To/Cc), date and the attachment names of the
-  **original** mail, not of the forwarding mail. Detected: forwarded as attachment (`.eml`), inline forwards of
-  Gmail, Outlook, Thunderbird, Apple Mail and others (German, English, Spanish, French). A mail that is not a
-  forward is printed as it is;
-- text you write above the forwarded part is shown as a short note ("Note from …"), your signature is left out;
-- HTML mails are printed **like a mail client shows them**: tables (invoices, order confirmations), columns,
-  bold text, colours and pictures embedded in the mail. When you forward a mail, the HTML part of the forward is
-  split into your note, the forwarded header block and the original, so the original keeps its layout. The
-  mail's own CSS only applies to the mail text (it cannot hide or change the header block); page backgrounds
-  are left out to save toner. Plain text mails keep their paragraphs, space-aligned text tables are set in a
-  monospace font;
-- safe rendering with WeasyPrint (HTML/CSS only, no JavaScript, no browser): scripts, frames and forms are
-  removed, nothing is read from the file system and nothing is downloaded, unless `MAILVIEW_REMOTE_IMAGES=true`
-  (then only http/https pictures from public hosts, no addresses of the local network, max. 5 MB, no redirects);
-- pictures shown inside the mail text are not printed a second time as attachment;
-- page numbers in the footer, Unicode fonts (DejaVu, Liberation, Carlito) in the image;
-- the confirmation lists the printout as `E-Mail: <subject>`.
+**You need:** a Linux machine with Docker, a printer on your network, and a mailbox just for printing
+(e.g. `print@yourdomain.com` or a new Gmail address).
 
-| Variable | Default | Description |
-|---|---|---|
-| `MAILVIEW_KEYWORD` | empty (off) | Word in the subject that triggers the mail view. Matched as a whole word, case-insensitive (`#mail` does not match `#mailing`). |
-| `MAILVIEW_ATTACHMENTS` | `true` | Also print the attachments. `false`: only the mail page, attachments are listed as skipped. |
-| `MAILVIEW_LANG` | `auto` | Language of the printout: `auto` (like the confirmation template), `de`, `en`, `es` |
-| `MAILVIEW_REMOTE_IMAGES` | `false` | Download pictures from the internet (shop/company logos). Off: only pictures contained in the mail. |
-| `TZ` | `Europe/Berlin` | Time zone for dates on the printout, in confirmations and logs |
-
-`ALLOW_ALL_SENDERS=true` is not enough for the mail view: the sender has to be listed in `ALLOWED_SENDERS`
-(address or `@domain`). The web UI (*Settings* → *Mail view sample (PDF)*) shows an example printout.
-
-## Settings in the web UI
-
-The *Settings* page edits printing, mail view, security, mailbox and notification settings. They are saved in
-`data/settings.json`, take precedence over `.env` and are picked up by the worker before its next poll, without
-restart. Values set in the UI are marked **UI**; *reset* goes back to the `.env` value. The printer name field
-suggests the queues CUPS knows. Server addresses and passwords stay in `.env` on purpose.
-
-Because the page can change who may print, set `WEBUI_PASSWORD` or keep the port inside a trusted network.
-Changes need a same-origin request (custom header), so other web sites cannot change settings through your
-browser.
-
-## What "printed" means
-
-The confirmation says **printed** when CUPS reports the job as `completed`. That means CUPS has passed the
-complete job to the printer:
-
-- with `ipp://` / `ipps://` / driverless queues CUPS by default also waits until the *printer* reports the
-  job as finished, which is as close as it gets to "paper is out";
-- with `socket://` (JetDirect/port 9100), `usb://`, `lpd://` or SMB queues it only means the data was
-  delivered. A paper jam or empty toner afterwards is not visible to CUPS.
-
-If the printer does not reach a final state within `PRINT_TIMEOUT` seconds (switched off, offline, queue
-paused, job stuck) the confirmation says **status unknown** and explains that the job is still queued and may
-print later. It never claims success in that case. `aborted` and `canceled` jobs are reported as failed.
-
-## Included services
-
-The included `docker-compose.yml` starts these services (Linux host, `network_mode: host`):
-
-- `cups-init`: Creates the initial CUPS configuration in `./cups` on first start.
-- `cups`: Runs the CUPS print server with the web interface enabled.
-- `avahi`: Publishes printer services on the local network for discovery.
-- `mail2print`: Connects to your mailbox, processes attachments, and starts the web UI.
-
-## Requirements
-
-- Docker with the Compose plugin (`docker compose`)
-- A Linux host that can use `network_mode: host` (for Docker Desktop on Windows/macOS see
-  [Test environment](#test-environment))
-- A printer that can be added to CUPS
-- A dedicated email inbox for Mail2Print
-
-## Quick start
+**1. Download and create your config**
 
 ```bash
 git clone https://github.com/TillitschScHocK/mail2print.git
@@ -128,205 +49,202 @@ cd mail2print
 cp .env.example .env
 ```
 
-Edit `.env`. At minimum set:
+**2. Fill in these values in `.env`** – that's all you need to get going:
 
-- `CUPS_ADMIN_PASSWORD` (required, there is no default password any more)
-- `PRINTER_NAME`
-- `IMAP_SERVER`, `EMAIL_ACCOUNT`, `EMAIL_PASSWORD`
-- `SMTP_SERVER`, `SMTP_USERNAME`, `SMTP_PASSWORD`
-- `ALLOWED_SENDERS` – who may print (without it nothing is printed)
+| Setting | What to put in | Example |
+|---|---|---|
+| `CUPS_ADMIN_PASSWORD` | A password for the printer admin page (you choose it) | `S3cure-Print!` |
+| `IMAP_SERVER` | Incoming mail server of the print mailbox | `imap.gmail.com` |
+| `SMTP_SERVER` | Outgoing mail server (for the confirmations) | `smtp.gmail.com` |
+| `EMAIL_ACCOUNT` | The print mailbox address | `print@yourdomain.com` |
+| `EMAIL_PASSWORD` / `SMTP_PASSWORD` | Its password (Gmail & co.: an **app password**) | `abcd efgh ijkl mnop` |
+| `SMTP_USERNAME` / `FROM_ADDRESS` | Usually the same mailbox address | `print@yourdomain.com` |
+| `ALLOWED_SENDERS` | Who may print: addresses or whole domains, comma separated | `me@gmail.com, @mycompany.com` |
+
+> [!TIP]
+> Leave `PRINTER_NAME` as it is for now – you can pick your printer from a list in the web UI in step 4.
+
+**3. Start it**
 
 ```bash
 docker compose up -d --build
 ```
 
-Open CUPS at `http://<your-server-ip>:631`, log in with `CUPS_ADMIN_USER` / `CUPS_ADMIN_PASSWORD`, add your
-printer, and put the exact queue name into `PRINTER_NAME`. Then `docker compose up -d` again.
+**4. Add your printer**
 
-The Mail2Print web UI is at `http://<your-server-ip>:635`.
+1. Open CUPS at `http://<server-ip>:631` → *Administration* → *Add Printer*, log in with `admin` and your
+   `CUPS_ADMIN_PASSWORD`, and pick your printer (network printers usually show up on their own).
+2. Open mail2print at `http://<server-ip>:635` → *Settings* → choose the printer under `PRINTER_NAME` →
+   *Save changes*.
 
-## Environment variables
+**5. Test it** 🎉 – send a PDF from an allowed address to your print mailbox. Within a minute it's on paper and
+a confirmation is in your inbox.
 
-| Variable | Default | Description |
-|---|---|---|
-| `CUPS_ADMIN_USER` | `admin` | CUPS administrator username |
-| `CUPS_ADMIN_PASSWORD` | **required** | CUPS administrator password. Compose refuses to start without it. |
-| `CUPS_REMOTE_ADMIN` | `yes` | Allow CUPS administration from the network |
-| `PRINTER_NAME` | **required** | Exact CUPS queue name |
-| `CUPS_SERVER` | `localhost` | CUPS host (`host`, `host:port` or socket path) |
-| `PRINT_TIMEOUT` | `300` | Seconds to wait for a final job state before reporting "status unknown" |
-| `IMAP_SERVER` | **required** | IMAP server hostname |
-| `IMAP_PORT` | `993` | IMAP port |
-| `IMAP_SECURITY` | `ssl` | `ssl`, `starttls` or `none` |
-| `EMAIL_ACCOUNT` / `EMAIL_PASSWORD` | **required** | Mailbox to monitor |
-| `IMAP_FOLDER` | `INBOX` | Folder to watch |
-| `IMAP_PRINTED_FOLDER` | empty | Move handled mails here (e.g. `Printed`). Empty: mark as read and keep. |
-| `IMAP_FAILED_FOLDER` | empty | Move rejected/unparseable mails here (e.g. `Failed`). Empty: mark read (+ flagged if broken). |
-| `SLEEP_TIME` | `60` | Poll interval in seconds |
-| `SMTP_SERVER` | empty | SMTP server; empty disables all outgoing mail |
-| `SMTP_PORT` | `587` | SMTP port |
-| `SMTP_SECURITY` | from port | `starttls` (587), `ssl` (465) or `none` |
-| `SMTP_TLS_VERIFY` | `true` | Verify the SMTP server certificate. `false` only for self-signed certificates (older versions never verified) |
-| `SMTP_USERNAME` / `SMTP_PASSWORD` | IMAP credentials | SMTP login |
-| `FROM_ADDRESS` | `EMAIL_ACCOUNT` | Sender address of confirmations |
-| `CONFIRM_TEMPLATE` | `default_en.j2` | Template (`default_de.j2`, `default_en.j2`, `default_es.j2`, `fancy.j2`, own) |
-| `CONFIRM_SUBJECT` | empty | Fixed subject prefix. Empty: localized subject from the template. |
-| `SEND_NO_ATTACHMENT_NOTICE` | `true` | Tell the sender when a mail contained nothing printable |
-| `ALLOWED_SENDERS` | empty | Comma separated addresses or domains (`@example.com`). Old name `ALLOWED_RECIPIENTS` still works. |
-| `ALLOW_ALL_SENDERS` | unset | `false`: with an empty `ALLOWED_SENDERS` nothing is printed (shipped in `.env.example`). Unset: an empty list prints for everyone like older versions, with a security warning in the log |
-| `REQUIRE_SENDER_AUTH` | `false` | Only accept mails with DMARC pass or aligned DKIM/SPF pass |
-| `TRUSTED_AUTHSERV_ID` | empty | authserv-id of your provider's `Authentication-Results` header (recommended with the option above) |
-| `ALLOWED_ATTACHMENT_TYPES` | `pdf,png,jpg,jpeg,docx` | Allowed file extensions |
-| `OFFICE_CONVERT` | `auto` | `auto`/`on`/`off`: convert office files to PDF with LibreOffice |
-| `MAX_ATTACHMENT_MB` | `25` | Larger files are skipped (0 = no limit) |
-| `MAX_ATTACHMENTS_PER_MAIL` | `20` | Further files are skipped (0 = no limit) |
-| `MAX_JOBS_PER_SENDER_PER_HOUR` | `0` | Rate limit per sender (0 = off) |
-| `INLINE_IMAGE_MAX_KB` | `200` | Images embedded in the HTML body (`cid:`) smaller than this are treated as signature and skipped. Larger ones (photos from phones) are printed. |
-| `MIN_IMAGE_KB` | `0` | Skip any image attachment smaller than this (0 = off) |
-| `ADMIN_EMAIL` | empty | Receives a technical report for every failed/unknown job |
-| `NOTIFY_WEBHOOK_URL` | empty | JSON `POST` on failed/unknown jobs (Home Assistant webhook, ntfy, …) |
-| `JOB_HISTORY_DAYS` | `365` | Job history retention |
-| `WEBUI_ENABLED` | `true` | Start the web UI |
-| `WEBUI_PORT` | `635` | Web UI port |
-| `WEBUI_PASSWORD` | empty | Protect the web UI with HTTP Basic auth (user `WEBUI_USERNAME`, default `admin`) |
-| `PUID` / `PGID` | `1000` | User the app runs as (`0` = root, old behaviour). If the volumes cannot be made writable for it, the app falls back to root with a warning |
-| `LOG_MAX_MB` / `LOG_BACKUPS` | `5` / `5` | Log rotation of `logs/email2print.log` |
+<a id="how-to-use-it"></a>
+## 📬 How to use it
 
-## Security notes
-
-- **Set `ALLOWED_SENDERS` and `ALLOW_ALL_SENDERS=false`.** Without a list anyone who knows the address can
-  print (kept for existing installations, logged as a security warning). Mails from other senders get no
-  reply (no backscatter).
-- For stronger protection set `REQUIRE_SENDER_AUTH=true` and `TRUSTED_AUTHSERV_ID` to the host name your mail
-  provider writes into `Authentication-Results` (look at the headers of a received mail). Without the id only
-  the topmost header is trusted.
-- CUPS runs in the host network with remote administration. There is no default password any more; choose a
-  strong `CUPS_ADMIN_PASSWORD`, or set `CUPS_REMOTE_ADMIN=no`.
-- The web UI has no login by default. Set `WEBUI_PASSWORD` or keep port 635 inside a trusted network.
-  Templates are rendered in a Jinja2 sandbox, so the template editor cannot be used to run code.
-- The container runs as an unprivileged user (`PUID`/`PGID`). It keeps only `CAP_NET_BIND_SERVICE` to bind
-  port 635; use `WEBUI_PORT` ≥ 1024 if you drop all capabilities.
-
-## Templates
-
-Confirmation templates live in `./mail2print/templates` (`*.j2`, Jinja2). They receive:
-
-| Variable | Content |
+| You send… | mail2print prints… |
 |---|---|
-| `jobs` | list of `{filename, status, reason, detail}`; `status` is `success`, `failed`, `skipped` or `unknown` |
-| `counts` | `{success, failed, skipped, unknown}` |
-| `overall` | `success`, `partial`, `failed`, `unknown` or `nothing` |
-| `subject`, `sender`, `printer`, `timestamp`, `mail_id` | details of the incoming mail |
-| `filename`, `status`, `job_id` | legacy variables, so old single-file templates keep working |
+| a mail with attachments | every attachment |
+| a forwarded mail with **`#mail`** in the subject | a clean page of the **original** mail, then its attachments |
+| your own mail with **`#mail`** in the subject | a clean page of that mail |
+| a mail from an address not in `ALLOWED_SENDERS` | nothing (and no reply, so spammers learn nothing) |
 
-A template sets the mail subject with `{% set subject = "..." %}` and the language with `{% set lang = "de" %}`.
-Reason codes (`type_not_allowed`, `inline_image`, `aborted`, `timeout`, …) are translated in the shipped
-templates. On start, missing templates are installed; shipped templates you never edited are upgraded,
-edited ones are left alone. The confirmation also carries an `X-Mail2Print-Status` header
-(`printed=…; failed=…; skipped=…; unknown=…`) for mail filters.
+<table>
+<tr>
+<td width="50%" valign="top">
 
-## Office documents
+**Mail view (`#mail`)**
 
-CUPS cannot print `.docx` and other office formats itself (tested: `lp` rejects them with
-*Unsupported document-format*). The image therefore contains LibreOffice (headless, writer/calc/impress
-without GUI) and converts these files to PDF first. This makes the image about 960 MB instead of 320 MB. For a slim image
-without office support set `INSTALL_LIBREOFFICE=false` in `.env` (build arg) and rebuild; office attachments are then
-reported to the sender as "file format cannot be converted".
+Just hit *Forward*, add `#mail` to the subject and send it to the print address. The printout shows the
+sender, recipients and date of the **original** mail – not your forward. Your own lines above the forwarded part
+appear as a short note. HTML mails keep their layout: tables, columns, colours, logos.
 
-## Test environment
+Works with Gmail, Outlook, Thunderbird, Apple Mail and others (also as *forward as attachment*).
+Signature logos are not printed twice, scripts are removed and nothing is loaded from the internet unless you allow it.
 
-`docker-compose.test.yml` runs everything locally with simulated services and works on Docker Desktop
-(bridge network instead of host network):
+📄 Example PDFs (German): [mail](docs/beispiel-mailansicht.pdf) · [invoice](docs/beispiel-mailansicht-rechnung.pdf)
 
-- **GreenMail** – IMAP/IMAPS/SMTP test server (accounts `print@`, `alice@`, `bob@`, `admin@example.test`,
-  `mallory@evil.test`), plus a small STARTTLS submission relay in front of it,
-- **CUPS** with a virtual PDF printer (`cups-pdf`; output in `./test-output/printed`) and a simulated faulty
-  backend,
-- **mail2print** built from the working copy (web UI on <http://localhost:6350>).
+</td>
+<td width="50%"><img src="docs/images/mailview.png" alt="Mail view printout of a forwarded invoice"></td>
+</tr>
+</table>
+
+<a id="settings"></a>
+## ⚙️ Settings
+
+Most settings can be changed **in the web UI** (*Settings*) and take effect without a restart. They are stored
+in `mail2print/data/settings.json` and win over `.env` – the UI marks them with **UI** and has a *reset* button.
+Passwords and server addresses stay in `.env`.
+
+<img src="docs/images/settings.png" alt="Settings page of the web UI" width="850">
+
+These are the ones you'll actually care about (✏️ = can be changed in the web UI):
+
+#### 🖨️ Printing
+
+| Setting | Default | What it does |
+|---|---|---|
+| `PRINTER_NAME` ✏️ | – | The CUPS printer to use |
+| `ALLOWED_ATTACHMENT_TYPES` ✏️ | `pdf,docx,png,jpg,jpeg` | Which file types get printed – add `xlsx`, `pptx`, `odt`, … if you need them |
+| `MAX_ATTACHMENT_MB` ✏️ | `25` | Bigger files are skipped (`0` = no limit) |
+| `PRINT_TIMEOUT` ✏️ | `300` | Seconds to wait for the printer before reporting *status unknown* |
+
+#### 📨 Mail view
+
+| Setting | Default | What it does |
+|---|---|---|
+| `MAILVIEW_KEYWORD` ✏️ | `#mail` | Word in the subject that prints the mail itself (empty = off) |
+| `MAILVIEW_ATTACHMENTS` ✏️ | `true` | Also print the attachments of such a mail |
+| `MAILVIEW_LANG` ✏️ | `auto` | Language of the printout: `auto`, `de`, `en`, `es` |
+| `MAILVIEW_REMOTE_IMAGES` ✏️ | `false` | Load pictures from the internet (shop logos in newsletters) |
+
+#### 🔒 Who may print
+
+| Setting | Default | What it does |
+|---|---|---|
+| `ALLOWED_SENDERS` ✏️ | – | Addresses or `@domains` allowed to print. **Empty = nobody prints.** |
+| `REQUIRE_SENDER_AUTH` ✏️ | `false` | Only accept mails that passed DKIM/SPF/DMARC (stops faked senders) |
+| `MAX_JOBS_PER_SENDER_PER_HOUR` ✏️ | `0` | Rate limit per sender (`0` = off) |
+| `WEBUI_PASSWORD` | – | Password for the web UI – **set it** if others are on your network |
+
+#### 📧 Mailbox & confirmations
+
+| Setting | Default | What it does |
+|---|---|---|
+| `IMAP_SECURITY` / `IMAP_PORT` | `ssl` / `993` | Connection to the mail server (`ssl`, `starttls`, `none`) |
+| `IMAP_PRINTED_FOLDER` ✏️ | – | Move handled mails to this folder (e.g. `Printed`) instead of just marking them read |
+| `CONFIRM_TEMPLATE` | `default_en.j2` | Language/style of the confirmation: `default_de.j2`, `default_en.j2`, `default_es.j2`, `fancy.j2` – editable in the web UI |
+| `ADMIN_EMAIL` ✏️ | – | Gets a technical report when something fails |
+| `NOTIFY_WEBHOOK_URL` ✏️ | – | Webhook on problems (Home Assistant, ntfy, …) |
+| `SLEEP_TIME` ✏️ | `60` | How often the inbox is checked, in seconds |
+| `TZ` | `Europe/Berlin` | Your time zone |
+
+<details>
+<summary><b>All other settings</b></summary>
+
+See the [full list of environment variables](docs/GUIDE.md#environment-variables) – limits for images,
+office file conversion, log rotation, user IDs, SMTP details and more. The defaults are fine for almost everyone.
+
+</details>
+
+<a id="faq"></a>
+## ❓ FAQ
+
+<details>
+<summary><b>Nothing gets printed</b></summary>
+
+1. Is the sender in `ALLOWED_SENDERS`? Otherwise the log says `sender not in ALLOWED_SENDERS` (or `Refusing to process mail` when the list is empty).
+2. Does the printer exist in CUPS and match `PRINTER_NAME`? Check with `docker exec cups lpstat -p` or on the
+   web UI's *Settings* page, which shows the printer status.
+3. Have a look at *Live Logs* in the web UI or run `docker compose logs -f mail2print`.
+
+</details>
+
+<details>
+<summary><b>Gmail / Outlook won't let mail2print log in</b></summary>
+
+Most providers don't allow your normal password for IMAP. Turn on 2-factor authentication and create an
+**app password** (Gmail: *Google Account → Security → 2-Step Verification → App passwords*), then use it for `EMAIL_PASSWORD` and
+`SMTP_PASSWORD`.
+
+</details>
+
+<details>
+<summary><b>Will it print old or already read mails?</b></summary>
+
+No. Only **unread** mails are processed, and every printed mail is remembered. Restarting, deleting mails or
+marking an old mail as unread again does not print anything twice. To print something again, just send it
+again.
+
+</details>
+
+<details>
+<summary><b>The confirmation says "status unknown"</b></summary>
+
+The printer didn't finish the job within `PRINT_TIMEOUT` seconds – it's probably off, offline or out of paper.
+The job stays in the queue and prints once the printer is back. Raise `PRINT_TIMEOUT` for very large jobs.
+
+</details>
+
+<details>
+<summary><b>Can I print Word, Excel or PowerPoint files?</b></summary>
+
+Yes, they are converted to PDF with LibreOffice inside the container. Add the extensions to
+`ALLOWED_ATTACHMENT_TYPES` (e.g. `pdf,docx,xlsx,pptx,odt,png,jpg,jpeg`). Don't need it? Set
+`INSTALL_LIBREOFFICE=false` in `.env` for a ~640 MB smaller image.
+
+</details>
+
+<details>
+<summary><b>How do I update?</b></summary>
 
 ```bash
-docker compose -f docker-compose.test.yml up -d --build
-pip install -r tests/requirements-dev.txt
-python tests/e2e/run_e2e.py --label mytest     # report in test-output/e2e-mytest.md
-python tests/e2e/run_e2e_mailview.py           # read mails, mail view, UI settings
-pytest                                          # unit tests, no Docker needed
+git pull
+docker compose build --pull
+docker compose up -d
 ```
 
-Simulate printer problems by hand:
+Your settings, history and templates are kept. Run `docker compose build --pull --no-cache` about once a month
+to also get the latest security updates for the operating system inside the containers.
 
-```bash
-python tests/e2e/printer_mode.py offline    # also: disabled, rejecting, abort, cancel, hang, pdf, status
-```
+</details>
 
-Nothing in the test environment talks to real mail servers or printers; all credentials in it are dummies.
-On a Linux host the E2E runners make `test-output/printed` world-writable (cups-pdf writes as `nobody`) and
-move PDFs of earlier runs to `test-output/printed-archive/`.
+<details>
+<summary><b>Docker Desktop on Windows / macOS?</b></summary>
 
-## Troubleshooting
+The main stack uses the host network and needs Linux. To try mail2print on Docker Desktop, use the test
+environment with a fake mail server and a PDF printer: see [Test environment](docs/GUIDE.md#test-environment).
 
-### The printer does not print
+</details>
 
-Check whether the printer exists in CUPS and whether `PRINTER_NAME` matches the queue name exactly:
+## 🧩 What's in the box
 
-```bash
-docker exec cups lpstat -p
-```
+| Service | Purpose |
+|---|---|
+| `mail2print` | Reads the mailbox, prints, sends confirmations, web UI on port **635** |
+| `cups` | Print server with web admin on port **631** |
+| `avahi` | Makes the printers visible on your network (AirPrint) |
 
-The web UI's *Settings* page shows the queue state, reasons and marker levels reported by CUPS.
-
-### mail2print runs on another host than CUPS
-
-CUPS only answers requests whose `Host:` header matches its `ServerName`/`ServerAlias`
-(`Request from ... using invalid Host: field` in the CUPS log, `lp: The printer or class does not exist` on
-the client). Use the CUPS host's name in `CUPS_SERVER`, set it as `CUPS_HOSTNAME` for the CUPS container, or
-add `ServerAlias *` to `cupsd.conf`. The queue must also be shared.
-
-### Confirmations say "status unknown"
-
-The job did not finish within `PRINT_TIMEOUT`. Check whether the printer is on and the queue is enabled
-(`lpstat -l -p <queue>`). Raise `PRINT_TIMEOUT` if large jobs take longer.
-
-### Nothing is printed and the log says "Refusing to process mail"
-
-`ALLOW_ALL_SENDERS=false` is set but `ALLOWED_SENDERS` is empty. Fill in `ALLOWED_SENDERS` (in `.env` or in
-the web UI, which takes effect within 15 seconds). Mails stay unread until then.
-
-### Confirmations are not sent: "SMTP server certificate not trusted"
-
-The SMTP certificate is now verified. Use the host name from the certificate in `SMTP_SERVER`, or set
-`SMTP_TLS_VERIFY=false` for a self-signed certificate. Failed confirmations are retried for about 4 hours.
-
-### The web UI does not open
-
-Make sure port `635` (or `WEBUI_PORT`) is reachable and the container is healthy: `docker compose ps`.
-
-### Security updates
-
-`docker compose build --pull && docker compose up -d` installs the current security updates: the mail2print
-image runs `apt-get upgrade` on every build, and the CUPS image (`drpsychick/airprint-bridge`, which is not
-rebuilt for every Ubuntu update) gets the same update layer in `docker-compose.yml`. Do this regularly, e.g.
-monthly. Python dependencies are pinned in `requirements.txt`; check them with `pip-audit -r requirements.txt`.
-
-### Upgrading an existing installation
-
-An existing `.env` keeps working; `git pull && docker compose up -d --build` is enough. Tested by running the
-old version (`c851c0d`) with a config made from the old `.env.example`, then switching only the image:
-
-- job history: `data/jobs.json` is imported into SQLite (`data/mail2print.db`) and kept as `jobs.json.migrated`;
-- templates: your edited templates are not touched and keep working (`filename`, `status`, `job_id` still exist;
-  `filename` now lists all files of the mail). Shipped templates you never edited (including `default.j2`) are
-  upgraded to the summary version. An active template that no longer exists is set aside as
-  `active_template.txt.bak`;
-- `ALLOWED_RECIPIENTS` keeps working (rename it to `ALLOWED_SENDERS` when convenient); an empty list keeps
-  printing for everyone as before, with a warning;
-- `CONFIRM_SUBJECT` from your `.env` is still used (now followed by the mail subject instead of the file name);
-- volumes are chowned to `PUID:PGID` (1000); if that is not possible the app runs as root as before;
-- mails stay in the inbox (marked read) unless you set `IMAP_PRINTED_FOLDER` / `IMAP_FAILED_FOLDER`.
-
-What can need action:
-- `CUPS_ADMIN_PASSWORD` must be set in `.env` (the old `.env.example` already contained it; only setups that
-  relied on the built-in `changeme` default have to add it);
-- SMTP servers with a self-signed certificate: set `SMTP_TLS_VERIFY=false`;
-- new default limits: files over 25 MB and more than 20 attachments per mail are skipped and reported
-  (`MAX_ATTACHMENT_MB=0`, `MAX_ATTACHMENTS_PER_MAIL=0` restore "unlimited");
-- small images embedded in the HTML body (signature logos) are no longer printed.
+More details – how the mail view works, what "printed" means for different printers, confirmation templates,
+security notes, tests and troubleshooting – are in the **[full reference](docs/GUIDE.md)**.
