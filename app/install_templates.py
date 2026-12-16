@@ -22,6 +22,11 @@ OLD_DEFAULTS = {
     "2e8736943a2ac64f78cfbdc1dca4bc75826ce8f5ba4b45cf60d26d93b51ba356",  # default_de.j2
     "43693033d147ae00dee23eeeb1ca18f9b2ce89fc2a2ad8210f5328b040ed2e55",  # default_es.j2
     "f42f3b8d6b5d4ae7a924d6c49d7647ea7a139b13e7343f56d01f9155b523cef5",  # fancy.j2
+    # summary versions before the mail view feature (new reason codes)
+    "e6c82b81c6a6b492bdada980db12f14f07e656e7d702a2f8f2290392ad60ddd4",  # default_de.j2
+    "cb96676b67d17c0a6646bc011490a3e6c4fb09bdd0a2e3ac482b06a7a283b98d",  # default_en.j2 / default.j2
+    "0683f0bffd0bf91e3e832ed442d45b7f7ad3f0b6caedb516178baa0fa824bae6",  # default_es.j2
+    "11650ee5682f24757f7c7ff477c390cb9ec71fba20f1d8eda632e2d29244a6e1",  # fancy.j2
 }
 
 
@@ -41,7 +46,7 @@ def install(src_dir: str, dst_dir: str, data_dir: str, log=print) -> None:
             log(f"[templates] installed {name}")
         elif _hash(dst) in OLD_DEFAULTS:
             shutil.copyfile(src, dst)
-            log(f"[templates] upgraded unmodified {name} to the summary version")
+            log(f"[templates] upgraded unmodified {name} to the current version")
     # default.j2 was shipped as a copy of default_en.j2. It may be configured as
     # CONFIRM_TEMPLATE, so keep it and upgrade it to the new English version.
     legacy = os.path.join(dst_dir, "default.j2")

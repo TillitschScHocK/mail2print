@@ -48,7 +48,9 @@
     "canceled": "impresión cancelada",
     "timeout": "sin respuesta de la impresora",
     "state_unknown": "no se pudo determinar el estado",
-    "internal_error": "error interno"
+    "internal_error": "error interno",
+    "mailview_only": "solo se imprimió el texto del correo (adjuntos desactivados)",
+    "render_failed": "no se pudo crear la vista del correo"
   } -%}
 {%- set original_subject = subject -%}
 {%- set subject = T['subj_' ~ overall] ~ ": " ~ subject -%}

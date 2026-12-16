@@ -75,6 +75,7 @@ class Attachment:
     skip_reason: str = ""          # code, empty = printable
     skip_detail: str = ""
     size: int = 0
+    cid: str = ""                  # Content-ID, if the part has one
 
     @property
     def printable(self) -> bool:
@@ -149,6 +150,7 @@ def parse_mail(msg: Message, raw: bytes, cfg) -> ParsedMail:
         att = Attachment(filename=filename, suffix=suffix, content_type=part.get_content_type(),
                          payload=payload, size=len(payload))
         cid = (part.get("Content-ID") or "").strip().strip("<>").lower()
+        att.cid = cid
         is_image = suffix in IMAGE_TYPES or att.content_type.startswith("image/")
 
         if not payload:

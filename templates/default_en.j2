@@ -48,7 +48,9 @@
     "canceled": "printing canceled",
     "timeout": "no response from the printer",
     "state_unknown": "status could not be determined",
-    "internal_error": "internal error"
+    "internal_error": "internal error",
+    "mailview_only": "only the mail text was printed (attachments switched off)",
+    "render_failed": "mail view could not be created"
   } -%}
 {%- set original_subject = subject -%}
 {%- set subject = T['subj_' ~ overall] ~ ": " ~ subject -%}

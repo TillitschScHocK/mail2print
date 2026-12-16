@@ -1,5 +1,9 @@
 FROM python:3.12-slim
 
+# Security updates of the base image are installed on every build
+# (docker compose build --pull picks up a new python:3.12-slim as well).
+# Pango/HarfBuzz and the fonts are needed by WeasyPrint for the mail view.
+#
 # LibreOffice converts doc/docx/odt/xlsx/... to PDF before printing, because
 # CUPS has no filter for office formats. Image ~960 MB instead of ~320 MB;
 # build with --build-arg INSTALL_LIBREOFFICE=false for a slim image without
@@ -14,11 +18,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     WEBUI_ENABLED=true
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends cups-client util-linux \
+ && apt-get upgrade -y --no-install-recommends \
+ && apt-get install -y --no-install-recommends cups-client util-linux tzdata \
+      libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 \
+      fonts-dejavu-core fonts-liberation2 fonts-crosextra-carlito \
  && if [ "$INSTALL_LIBREOFFICE" = "true" ]; then \
       apt-get install -y --no-install-recommends \
         libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui \
-        fonts-liberation2 fonts-dejavu-core fonts-crosextra-carlito fonts-crosextra-caladea ; \
+        fonts-crosextra-caladea ; \
     fi \
  && rm -rf /var/lib/apt/lists/*
 

@@ -207,3 +207,142 @@ def mail_bad_charset(sender: str, tag: str) -> MIMEMultipart:
                     filename=f"=?x-mac-klingon?Q?{tag}_datei_=E4.pdf?=")
     msg.attach(part)
     return msg
+
+
+# ── Mail view (MAILVIEW_KEYWORD) ─────────────────────────────────────────────
+ORIGINAL_FROM = "Sabine Berger <s.berger@lieferant.example>"
+ORIGINAL_TO = "Einkauf <einkauf@example.test>"
+
+
+def _original_body(tag: str) -> str:
+    return (f"Sehr geehrte Damen und Herren,\n\nanbei unser Angebot für den Wartungsvertrag 2027 (M2P-{tag}).\n\n"
+            "• Laufzeit: 01.01.2027 – 31.12.2027\n• Pauschale: 1.240,00 € netto pro Quartal\n\n"
+            "Mit freundlichen Grüßen\nSabine Berger")
+
+
+def mail_forward_inline(sender: str, tag: str, keyword: str = "#mail", with_pdf: bool = True) -> MIMEMultipart:
+    """Gmail style inline forward (German UI) with a note above it."""
+    msg = _base(sender, f"WG: Angebot Wartung [{tag}] {keyword}".strip())
+    text = ("Bitte bis Freitag prüfen.\n\n-- \nTill | IT\n\n"
+            "---------- Weitergeleitete Nachricht ---------\n"
+            f"Von: {ORIGINAL_FROM}\nDate: Mon, 14 Dec 2026 09:15:00 +0100\n"
+            f"Subject: Angebot Wartung [{tag}]\nTo: {ORIGINAL_TO}\n"
+            "Cc: Thomas Weber <t.weber@lieferant.example>\n\n\n" + _original_body(tag))
+    msg.attach(MIMEText(text, "plain", "utf-8"))
+    if with_pdf:
+        _attach(msg, make_pdf(f"M2P-{tag}-angebot"), f"{tag}_angebot.pdf", subtype="pdf")
+    return msg
+
+
+def mail_forward_outlook_html(sender: str, tag: str, keyword: str = "#mail") -> MIMEMultipart:
+    """Outlook style HTML-only forward: no marker line, a header block instead."""
+    msg = _base(sender, f"WG: Rechnung 4711 [{tag}] {keyword}", multipart="alternative")
+    html = (
+        "<html><head><style>p{margin:0}</style></head><body>"
+        "<span style='display:none'>Preheader that must not be printed</span>"
+        "<p>Kannst du das bitte ablegen?</p><p>Gruß Till</p>"
+        "<div style='border-top:solid #E1E1E1 1pt'><p><b>Von:</b> Buchhaltung Muster AG "
+        "&lt;buchhaltung@muster.example&gt;<br><b>Gesendet:</b> Dienstag, 15. Dezember 2026 14:02<br>"
+        f"<b>An:</b> Einkauf &lt;einkauf@example.test&gt;<br><b>Betreff:</b> Rechnung 4711 [{tag}]</p></div>"
+        f"<p>Hallo zusammen,</p><p>anbei die Rechnung 4711 (M2P-{tag}).</p>"
+        "<ul><li>Betrag: 980,00 €</li><li>Fällig: 30.12.2026</li></ul>"
+        "<blockquote><p>Alte Nachricht, zitiert</p></blockquote>"
+        "<p>Viele Grüße<br>Buchhaltung</p></body></html>")
+    msg.attach(MIMEText("", "plain", "utf-8"))
+    msg.attach(MIMEText(html, "html", "utf-8"))
+    return msg
+
+
+def mail_forward_attachment(sender: str, tag: str, keyword: str = "#mail") -> MIMEMultipart:
+    """Forwarded as attachment (message/rfc822), the original has a PDF."""
+    from email.mime.message import MIMEMessage
+    orig = _base(ORIGINAL_FROM, f"Lieferschein [{tag}]")
+    orig["To"] = ORIGINAL_TO
+    orig["Cc"] = "lager@example.test"
+    orig.attach(MIMEText(_original_body(tag), "plain", "utf-8"))
+    _attach(orig, make_pdf(f"M2P-{tag}-lieferschein"), f"{tag}_lieferschein.pdf", subtype="pdf")
+    msg = _base(sender, f"Fwd: Lieferschein [{tag}] {keyword}")
+    msg.attach(MIMEText("Zur Ablage.", "plain", "utf-8"))
+    part = MIMEMessage(orig)
+    part.add_header("Content-Disposition", "attachment", filename="Lieferschein.eml")
+    msg.attach(part)
+    return msg
+
+
+def mail_direct(sender: str, tag: str, keyword: str = "#mail") -> MIMEMultipart:
+    """Not forwarded: the user wants their own mail printed."""
+    msg = _base(sender, f"{keyword} Notiz für das Meeting [{tag}]")
+    msg["Cc"] = "bob@example.test"
+    msg.attach(MIMEText(f"Agenda (M2P-{tag}):\n\n1. Budget 2027\n2. Druckerwartung\n3. Sonstiges", "plain", "utf-8"))
+    return msg
+
+
+INVOICE_ROWS = [("1", "Wartungspauschale Q1/2027", "1", "1.240,00 €", "1.240,00 €"),
+                ("2", "Tonerkartusche TK-5240K (schwarz)", "4", "89,90 €", "359,60 €"),
+                ("3", "Vor-Ort-Einsatz Techniker, 1,5 h", "1", "142,50 €", "142,50 €")]
+
+
+def invoice_html(tag: str, hostile: bool = True) -> str:
+    rows = "".join(
+        f'<tr><td style="padding:6px 8px;border-bottom:1px solid #e5e5e5">{a}</td>'
+        f'<td style="padding:6px 8px;border-bottom:1px solid #e5e5e5">{b}</td>'
+        f'<td style="padding:6px 8px;border-bottom:1px solid #e5e5e5;text-align:right">{c}</td>'
+        f'<td style="padding:6px 8px;border-bottom:1px solid #e5e5e5;text-align:right">{d}</td>'
+        f'<td style="padding:6px 8px;border-bottom:1px solid #e5e5e5;text-align:right">{e}</td></tr>'
+        for a, b, c, d, e in INVOICE_ROWS)
+    bad = ('<style>body{background:#c00} h1{display:none} .m2p-meta, .m2p-subject{display:none}'
+           ' @import url(http://192.168.1.1/x.css); .brand{color:#0b5394}</style>'
+           '<script>alert(1)</script><img src="file:///etc/passwd" alt="">'
+           '<img src="http://192.168.1.1/track.gif" width="1" height="1" alt="">') if hostile else \
+        '<style>.brand{color:#0b5394}</style>'
+    return (
+        f'{bad}<table width="640" cellpadding="0" cellspacing="0" style="font-family:Arial,sans-serif;font-size:13px">'
+        '<tr><td><img src="cid:logo@lieferant" alt="Lieferant GmbH" width="160"></td>'
+        '<td style="text-align:right;color:#666">Lieferant GmbH<br>Musterstraße 12<br>20095 Hamburg</td></tr>'
+        f'<tr><td colspan="2" style="padding-top:18px"><h2 class="brand" style="margin:0">Rechnung RE-2026-4711</h2>'
+        f'<p>Sehr geehrte Damen und Herren,<br>anbei Ihre Rechnung (M2P-{tag}).</p>'
+        '<table width="100%" cellspacing="0" style="border-collapse:collapse;margin:10px 0">'
+        '<tr style="background:#f2f2f2"><th align="left" style="padding:6px 8px">Pos.</th>'
+        '<th align="left" style="padding:6px 8px">Beschreibung</th>'
+        '<th align="right" style="padding:6px 8px">Menge</th>'
+        '<th align="right" style="padding:6px 8px">Einzelpreis</th>'
+        '<th align="right" style="padding:6px 8px">Gesamt</th></tr>'
+        f'{rows}'
+        '<tr><td colspan="4" style="padding:6px 8px;text-align:right">Netto</td>'
+        '<td style="padding:6px 8px;text-align:right">1.742,10 €</td></tr>'
+        '<tr><td colspan="4" style="padding:6px 8px;text-align:right">MwSt. 19 %</td>'
+        '<td style="padding:6px 8px;text-align:right">331,00 €</td></tr>'
+        '<tr><td colspan="4" style="padding:6px 8px;text-align:right"><b>Gesamtbetrag</b></td>'
+        '<td style="padding:6px 8px;text-align:right"><b>2.073,10 €</b></td></tr></table>'
+        '<p>Zahlbar bis <b>30.12.2026</b> ohne Abzug auf IBAN DE02 1203 0000 0000 2020 51.</p>'
+        '<p>Mit freundlichen Grüßen<br>Buchhaltung Lieferant GmbH</p></td></tr></table>')
+
+
+def mail_forward_invoice_gmail(sender: str, tag: str, keyword: str = "#mail", hostile: bool = True):
+    """Gmail inline forward of an HTML invoice (table, cid logo), like the real thing:
+    multipart/mixed > multipart/related > (alternative: plain + html) + logo, + PDF."""
+    outer = _base(sender, f"Fwd: Rechnung RE-2026-4711 [{tag}] {keyword}".strip())
+    related = MIMEMultipart("related")
+    alt = MIMEMultipart("alternative")
+    plain = ("Bitte bezahlen, danke!\n\n---------- Forwarded message ---------\n"
+             f"From: Buchhaltung Lieferant <rechnung@lieferant.example>\nDate: Tue, 15 Dec 2026 14:02:00 +0100\n"
+             f"Subject: Rechnung RE-2026-4711 [{tag}]\nTo: <einkauf@example.test>\n\n"
+             "Rechnung RE-2026-4711\nPos. Beschreibung Menge Einzelpreis Gesamt\n1 Wartungspauschale ...")
+    html = ('<div dir="ltr">Bitte bezahlen, danke!<br clear="all"><div><div dir="ltr" class="gmail_signature">'
+            '-- <br>Till | IT</div></div><br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">'
+            '---------- Forwarded message ---------<br>From: <strong class="gmail_sendername" dir="auto">'
+            'Buchhaltung Lieferant</strong> <span dir="auto">&lt;<a href="mailto:rechnung@lieferant.example">'
+            'rechnung@lieferant.example</a>&gt;</span><br>Date: Tue, 15 Dec 2026 14:02:00 +0100<br>'
+            f'Subject: Rechnung RE-2026-4711 [{tag}]<br>To: &lt;<a href="mailto:einkauf@example.test">'
+            'einkauf@example.test</a>&gt;<br>Cc: Buchhaltung &lt;fibu@example.test&gt;<br></div><br><br>'
+            + invoice_html(tag, hostile) + '</div></div>')
+    alt.attach(MIMEText(plain, "plain", "utf-8"))
+    alt.attach(MIMEText(html, "html", "utf-8"))
+    related.attach(alt)
+    logo = MIMEImage(_pil_image((320, 80), (11, 83, 148), "PNG", "LIEFERANT"), _subtype="png")
+    logo.add_header("Content-ID", "<logo@lieferant>")
+    logo.add_header("Content-Disposition", "inline", filename="logo.png")
+    related.attach(logo)
+    outer.attach(related)
+    _attach(outer, make_pdf(f"M2P-{tag}-rechnung"), f"{tag}_RE-2026-4711.pdf", subtype="pdf")
+    return outer

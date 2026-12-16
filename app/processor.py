@@ -19,6 +19,7 @@ import threading
 from datetime import datetime, timedelta
 
 from app import ipp, mailer, printer
+from app.mailview import build_view, has_keyword
 from app.mime_parse import ParsedMail, parse_mail
 from app.sender_auth import check_sender_auth
 from app.templates_engine import build_context, render_confirmation
@@ -37,6 +38,24 @@ def active_template(cfg) -> str:
     except OSError:
         pass
     return cfg.confirm_template
+
+
+def template_lang(cfg, template: str) -> str:
+    """Language of a confirmation template ({% set lang = "de" %}), default de."""
+    if cfg.mailview_lang != "auto":
+        return cfg.mailview_lang
+    try:
+        with open(os.path.join(cfg.templates_dir, os.path.basename(template)), encoding="utf-8") as f:
+            m = re.search(r"set\s+lang\s*=\s*[\"'](\w\w)", f.read())
+            if m and m.group(1) in ("de", "en", "es"):
+                return m.group(1)
+    except OSError:
+        pass
+    m = re.search(r"_(de|en|es)\.j2$", template or "")
+    return m.group(1) if m else "de"
+
+
+MAILVIEW_PREFIX = {"de": "E-Mail", "en": "Email", "es": "Correo"}
 
 
 class Processor:
@@ -70,6 +89,17 @@ class Processor:
         mail_id = self.db.add_mail(mail.dedup_key, mail.message_id, mail.sender, mail.subject, "processing",
                                    template=template)
 
+        mailview = bool(cfg.mailview_keyword) and has_keyword(mail.subject, cfg.mailview_keyword)
+        if mailview and not cfg.sender_listed(mail.sender):
+            # stricter than printing attachments: ALLOW_ALL_SENDERS is not enough
+            log.info("Mail view keyword ignored: %s is not listed in ALLOWED_SENDERS", mail.sender)
+            mailview = False
+        if mailview and not cfg.mailview_attachments:
+            for att in mail.printable:
+                att.skip_reason, att.payload = "mailview_only", b""
+
+        if mailview:
+            self._print_mailview(mail_id, mail, msg, template)
         printable = mail.printable
         if cfg.max_jobs_per_sender_per_hour > 0 and printable:
             used = self.db.sender_jobs_since(mail.sender, datetime.now() - timedelta(hours=1))
@@ -89,6 +119,47 @@ class Processor:
         # Only now the tracker may look at it (all jobs are recorded).
         self.db.set_mail_status(mail_id, "waiting")
         return ACCEPTED
+
+    def _print_mailview(self, mail_id, mail: ParsedMail, msg, template) -> None:
+        """Render the (forwarded) mail as PDF and print it before the attachments."""
+        cfg, log = self.cfg, self.log
+        lang = template_lang(cfg, template)
+        title = f"{MAILVIEW_PREFIX.get(lang, 'E-Mail')}: {mail.subject}"
+        workdir = tempfile.mkdtemp(prefix="m2p-mv-")
+        try:
+            from app.mailview_pdf import render_pdf  # WeasyPrint is only needed for this feature
+            view = build_view(msg, mail.attachments, cfg.mailview_keyword, lang,
+                              attachments_printed=cfg.mailview_attachments)
+            # pictures shown inside the mail text are not printed a second time
+            for att in mail.attachments:
+                if att.printable and att.cid and att.cid in view.used_cids:
+                    att.skip_reason, att.payload = "inline_image", b""
+            title = f"{MAILVIEW_PREFIX.get(lang, 'E-Mail')}: {view.subject}"
+            path = render_pdf(view, os.path.join(workdir, "mail.pdf"), lang,
+                              remote_images=cfg.mailview_remote_images)
+        except Exception as exc:  # noqa: BLE001 - attachments are still printed
+            log.exception("Could not render the mail view of %s", mail.dedup_key)
+            self.db.add_job(mail_id, mail.sender, title, cfg.printer_name, "failed",
+                            reason="render_failed", error=str(exc)[:300], template=template)
+            shutil.rmtree(workdir, ignore_errors=True)
+            return
+        log.info("Mail view: printing %r (forwarded=%s, from %s)", view.subject, view.forwarded, view.sender)
+        try:
+            self._submit(mail_id, mail.sender, path, title, template)
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
+
+    def _submit(self, mail_id, sender, path, display_name, template) -> None:
+        cfg, log = self.cfg, self.log
+        res = printer.submit(path, cfg.printer_name, display_name, cfg.cups_server, log)
+        if not res.ok:
+            self.db.add_job(mail_id, sender, display_name, cfg.printer_name, "failed",
+                            reason="submit_failed", error=res.error, template=template)
+            log.error("Printing %s failed: %s", display_name, res.error)
+            return
+        self.db.add_job(mail_id, sender, display_name, cfg.printer_name, "pending",
+                        cups_job_id=res.cups_job_id, template=template)
+        log.info("Submitted %s as CUPS job %s", display_name, res.cups_job_id)
 
     def _print_one(self, mail_id, sender, att, template) -> None:
         cfg, log = self.cfg, self.log
@@ -114,15 +185,7 @@ class Processor:
                 shutil.rmtree(os.path.dirname(pdf), ignore_errors=True)
                 path += ".pdf"
 
-            res = printer.submit(path, cfg.printer_name, att.filename, cfg.cups_server, log)
-            if not res.ok:
-                self.db.add_job(mail_id, sender, att.filename, cfg.printer_name, "failed",
-                                reason="submit_failed", error=res.error, template=template)
-                log.error("Printing %s failed: %s", att.filename, res.error)
-                return
-            self.db.add_job(mail_id, sender, att.filename, cfg.printer_name, "pending",
-                            cups_job_id=res.cups_job_id, template=template)
-            log.info("Submitted %s as CUPS job %s", att.filename, res.cups_job_id)
+            self._submit(mail_id, sender, path, att.filename, template)
         except Exception as exc:  # noqa: BLE001 - one broken file must not stop the others
             log.exception("Unexpected error printing %s", att.filename)
             self.db.add_job(mail_id, sender, att.filename, cfg.printer_name, "failed",
@@ -189,7 +252,8 @@ class JobTracker(threading.Thread):
                 self.db.update_job(j["id"], status="unknown", reason="state_unknown",
                                    error="CUPS job id not reported by lp")
                 continue
-            st = printer.get_job_state(self.client, cfg.printer_name, j["cups_job_id"])
+            queue = j.get("printer") or cfg.printer_name
+            st = printer.get_job_state(self.client, queue, j["cups_job_id"])
             if st.state == ipp.JOB_COMPLETED:
                 self.db.update_job(j["id"], status="success", cups_state=st.name)
             elif st.state in (ipp.JOB_ABORTED, ipp.JOB_CANCELED):
@@ -198,7 +262,7 @@ class JobTracker(threading.Thread):
             elif st.name == "not-found":
                 self.db.update_job(j["id"], status="unknown", reason="state_unknown", error=st.error)
             elif timed_out:
-                pstate = printer.get_printer_state(self.client, cfg.printer_name)
+                pstate = printer.get_printer_state(self.client, queue)
                 detail = printer_detail(st, pstate)
                 self.db.update_job(j["id"], status="unknown", reason="timeout", cups_state=st.name, error=detail)
                 self.log.warning("Job %s (%s) not finished after %ss: %s", j["cups_job_id"], j["filename"],

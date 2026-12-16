@@ -15,7 +15,7 @@ from jinja2 import TemplateError
 from pydantic import BaseModel
 
 from app import ipp, printer
-from app.config import load_config
+from app.config import EDITABLE_SETTINGS, ConfigError, load_config, read_overrides, write_overrides
 from app.db import DB
 from app.processor import active_template
 from app.templates_engine import TEMPLATE_NAME_RE, render_string, safe_template_path, sample_context
@@ -252,18 +252,124 @@ def _printer_status() -> dict:
     return printer.get_printer_state(ipp.IPPClient(cfg.cups_server, timeout=5), cfg.printer_name)
 
 
+def _reload_cfg() -> None:
+    """Apply settings saved in the UI to this process (the worker reloads on its own)."""
+    new = load_config(require_mail=False)
+    cfg.__dict__.update(new.__dict__)
+
+
+def _effective(key: str) -> str:
+    """Current value of an editable setting as text (UI override, else environment)."""
+    saved = read_overrides(cfg.data_dir)
+    if key in saved:
+        return saved[key]
+    if key == "ALLOWED_SENDERS" and not os.getenv(key) and os.getenv("ALLOWED_RECIPIENTS"):
+        return os.getenv("ALLOWED_RECIPIENTS") or ""
+    return os.getenv(key) or ""
+
+
+def _settings_fields() -> list[dict]:
+    saved = read_overrides(cfg.data_dir)
+    defaults = {"MAILVIEW_ATTACHMENTS": "true", "MAILVIEW_LANG": "auto", "SEND_NO_ATTACHMENT_NOTICE": "true",
+                "ALLOW_ALL_SENDERS": "true", "REQUIRE_SENDER_AUTH": "false"}
+    fields = []
+    for key, (typ, group, desc) in EDITABLE_SETTINGS.items():
+        value = _effective(key)
+        if typ == "bool" and not value.strip():
+            value = defaults.get(key, "false")
+        if typ.startswith("choice") and not value.strip():
+            value = defaults.get(key, typ.split(":", 1)[1].split("/")[0])
+        attr = {"ALLOWED_ATTACHMENT_TYPES": "allowed_types", "NOTIFY_WEBHOOK_URL": "webhook_url"}.get(key, key.lower())
+        current = getattr(cfg, attr, "")
+        default = ",".join(current) if isinstance(current, list) else str(current)
+        fields.append({"key": key, "type": typ.split(":")[0], "group": group, "desc": desc, "value": value,
+                       "default": default,
+                       "choices": typ.split(":", 1)[1].split("/") if typ.startswith("choice") else [],
+                       "overridden": key in saved, "env": os.getenv(key) or ""})
+    return fields
+
+
+def _same_origin(request: Request) -> bool:
+    """Cross-site forms cannot set custom headers without a CORS preflight,
+    which this app never allows: cheap CSRF protection for changing settings."""
+    return request.headers.get("x-requested-with") == "mail2print"
+
+
+class SettingsPayload(BaseModel):
+    values: dict[str, str | bool | int | None] = {}
+    reset: list[str] = []
+
+
+@app.get("/api/settings")
+async def api_settings():
+    return {"fields": _settings_fields(), "overridden": cfg.overridden}
+
+
+@app.post("/api/settings")
+async def save_settings(request: Request, payload: SettingsPayload):
+    if not _same_origin(request):
+        return JSONResponse({"error": "Missing X-Requested-With header"}, status_code=403)
+    unknown = [k for k in list(payload.values) + payload.reset if k not in EDITABLE_SETTINGS]
+    if unknown:
+        return JSONResponse({"error": f"Not editable: {', '.join(unknown)}"}, status_code=400)
+    saved = read_overrides(cfg.data_dir)
+    for key, value in payload.values.items():
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        value = "" if value is None else str(value).strip()
+        if EDITABLE_SETTINGS[key][0] == "list":
+            value = ",".join(x.strip() for x in re.split(r"[,;\s]+", value) if x.strip())
+        if value == (os.getenv(key) or "").strip():
+            saved.pop(key, None)  # same as .env: no override needed
+        else:
+            saved[key] = value
+    for key in payload.reset:
+        saved.pop(key, None)
+    try:  # validate the result before it reaches the worker
+        merged = {**os.environ, **saved}
+        load_config(merged, require_mail=False, overrides=False)
+    except ConfigError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    if not (saved.get("PRINTER_NAME", os.getenv("PRINTER_NAME") or "")).strip():
+        return JSONResponse({"error": "PRINTER_NAME must not be empty"}, status_code=400)
+    write_overrides(cfg.data_dir, saved)
+    _reload_cfg()
+    return {"ok": True, "overridden": sorted(saved), "fields": _settings_fields(), "warnings": cfg.warnings}
+
+
+@app.get("/api/printers")
+async def api_printers():
+    queues = await asyncio.to_thread(printer.list_printers, ipp.IPPClient(cfg.cups_server, timeout=5))
+    return {"printers": queues, "current": cfg.printer_name}
+
+
+@app.get("/api/mailview/sample.pdf")
+async def mailview_sample():
+    """Example printout of the mail view with the current language setting."""
+    import tempfile
+
+    from app.mailview import sample_view
+    from app.mailview_pdf import render_pdf
+    from app.processor import template_lang
+
+    lang = template_lang(cfg, active_template(cfg))
+    with tempfile.TemporaryDirectory() as d:
+        path = await asyncio.to_thread(render_pdf, sample_view(lang), os.path.join(d, "sample.pdf"), lang)
+        data = Path(path).read_bytes()
+    return Response(data, media_type="application/pdf",
+                    headers={"Content-Disposition": 'inline; filename="mailview-sample.pdf"'})
+
+
 @app.get("/settings", response_class=HTMLResponse)
 async def settings_page(request: Request):
     env_keys = [
-        "IMAP_SERVER", "IMAP_PORT", "IMAP_SECURITY", "EMAIL_ACCOUNT", "IMAP_PRINTED_FOLDER", "IMAP_FAILED_FOLDER",
+        "IMAP_SERVER", "IMAP_PORT", "IMAP_SECURITY", "EMAIL_ACCOUNT", "IMAP_FOLDER",
         "SMTP_SERVER", "SMTP_PORT", "SMTP_SECURITY", "SMTP_USERNAME", "FROM_ADDRESS",
-        "CUPS_SERVER", "PRINTER_NAME", "PRINT_TIMEOUT", "SLEEP_TIME", "ALLOWED_ATTACHMENT_TYPES",
-        "ALLOWED_SENDERS", "ALLOW_ALL_SENDERS", "REQUIRE_SENDER_AUTH", "CONFIRM_TEMPLATE", "OFFICE_CONVERT",
-        "MAX_ATTACHMENT_MB", "MAX_JOBS_PER_SENDER_PER_HOUR", "ADMIN_EMAIL",
+        "CUPS_SERVER", "CONFIRM_TEMPLATE", "OFFICE_CONVERT", "WEBUI_PASSWORD",
     ]
     env_vals = {k: os.getenv(k) or "—" for k in env_keys}
-    if env_vals["ALLOWED_SENDERS"] == "—" and os.getenv("ALLOWED_RECIPIENTS"):
-        env_vals["ALLOWED_SENDERS"] = os.getenv("ALLOWED_RECIPIENTS") + "  (from ALLOWED_RECIPIENTS)"
+    env_vals["WEBUI_PASSWORD"] = "***" if os.getenv("WEBUI_PASSWORD") else "—"
+    _reload_cfg()  # pick up changes made by another browser tab
     pstate = await asyncio.to_thread(_printer_status)
     heartbeat = "—"
     try:
@@ -272,7 +378,8 @@ async def settings_page(request: Request):
         pass
     return templates.TemplateResponse(request, "settings.html", {
         "env": env_vals, "printer": pstate, "printer_name": cfg.printer_name, "warnings": cfg.warnings,
-        "heartbeat": heartbeat, "active_page": "settings",
+        "heartbeat": heartbeat, "active_page": "settings", "fields": _settings_fields(),
+        "protected": bool(cfg.webui_password),
     })
 
 

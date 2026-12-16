@@ -14,7 +14,7 @@ from datetime import datetime
 
 import imapclient
 
-from app.config import ConfigError, load_config
+from app.config import ConfigError, load_config, settings_mtime
 from app.db import DB
 from app.logging_setup import setup_logging
 from app.processor import ACCEPTED, DUPLICATE, REJECTED, JobTracker, Processor
@@ -107,11 +107,21 @@ def main() -> None:
     with db.conn() as c:  # mails interrupted mid-processing by a restart
         c.execute("UPDATE mails SET status='waiting' WHERE status='processing'")
 
+    mtime = settings_mtime(cfg.data_dir)
+    if cfg.overridden:
+        log.info("Settings changed in the web UI: %s", ", ".join(cfg.overridden))
     if not cfg.allowed_senders and not cfg.allow_all_senders:
         log.error("Refusing to process mail: ALLOW_ALL_SENDERS=false but ALLOWED_SENDERS is empty. "
-                  "Mails stay unread in the inbox until then.")
-        while True:
-            time.sleep(3600)
+                  "Mails stay unread in the inbox until then (can be changed in the web UI).")
+        while not cfg.allowed_senders and not cfg.allow_all_senders:
+            time.sleep(15)
+            if settings_mtime(cfg.data_dir) != mtime:
+                mtime = settings_mtime(cfg.data_dir)
+                try:
+                    cfg = load_config()
+                except ConfigError as exc:
+                    log.error("Settings from the web UI are invalid: %s", exc)
+        log.info("Allowed senders configured, starting.")
 
     processor = Processor(cfg, db, log)
     tracker = JobTracker(cfg, db, log)
@@ -119,6 +129,18 @@ def main() -> None:
 
     last_prune = 0.0
     while True:
+        if settings_mtime(cfg.data_dir) != mtime:
+            mtime = settings_mtime(cfg.data_dir)
+            try:
+                new = load_config()
+            except ConfigError as exc:
+                log.error("Settings from the web UI are invalid, keeping the old ones: %s", exc)
+            else:
+                changed = [k for k, v in vars(new).items() if k != "warnings" and getattr(cfg, k) != v]
+                cfg = processor.cfg = tracker.cfg = new
+                log.info("Settings reloaded from the web UI (changed: %s)", ", ".join(changed) or "nothing")
+                for w in cfg.warnings:
+                    log.warning(w)
         log.info("Checking inbox ...")
         try:
             poll_once(cfg, processor, log)

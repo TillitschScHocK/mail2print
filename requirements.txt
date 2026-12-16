@@ -6,3 +6,5 @@ starlette==1.10.0
 pydantic==2.14.4
 uvicorn[standard]==0.56.0
 Jinja2==3.1.6
+# PDF of the mail view (MAILVIEW_KEYWORD): HTML/CSS renderer, no JavaScript
+weasyprint==70.0
