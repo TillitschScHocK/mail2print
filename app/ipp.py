@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 
 OP_GET_JOB_ATTRIBUTES = 0x0009
 OP_GET_PRINTER_ATTRIBUTES = 0x000B
+OP_CUPS_GET_PRINTERS = 0x4002
+TAG_PRINTER_GROUP = 0x04
 
 TAG_OPERATION = 0x01
 TAG_END = 0x03
@@ -38,6 +40,7 @@ class IPPError(Exception):
 class IPPResponse:
     status: int
     attributes: dict = field(default_factory=dict)  # name -> value or list of values
+    printers: list = field(default_factory=list)    # one dict per printer-attributes group
 
     @property
     def ok(self) -> bool:
@@ -74,6 +77,8 @@ def decode_response(data: bytes) -> IPPResponse:
         raise IPPError("short IPP response")
     status = struct.unpack(">H", data[2:4])[0]
     attrs: dict = {}
+    printers: list[dict] = []
+    group: dict | None = None
     pos, last = 8, None
     while pos < len(data):
         tag = data[pos]
@@ -81,6 +86,9 @@ def decode_response(data: bytes) -> IPPResponse:
         if tag == TAG_END:
             break
         if tag < 0x10:  # begin of an attribute group
+            group = {} if tag == TAG_PRINTER_GROUP else None
+            if group is not None:
+                printers.append(group)
             continue
         if pos + 2 > len(data):
             raise IPPError("truncated IPP response")
@@ -101,10 +109,15 @@ def decode_response(data: bytes) -> IPPResponse:
         if name:
             last = name
             attrs[name] = value
+            if group is not None:
+                group[name] = value
         elif last is not None:  # additional value of a 1setOf attribute
             prev = attrs[last]
             attrs[last] = (prev if isinstance(prev, list) else [prev]) + [value]
-    return IPPResponse(status=status, attributes=attrs)
+            if group is not None and last in group:
+                gp = group[last]
+                group[last] = (gp if isinstance(gp, list) else [gp]) + [value]
+    return IPPResponse(status=status, attributes=attrs, printers=printers)
 
 
 class _UnixHTTPConnection(http.client.HTTPConnection):
@@ -178,4 +191,11 @@ class IPPClient:
             (TAG_KEYWORD, "requested-attributes",
              ["printer-state", "printer-state-reasons", "printer-state-message",
               "printer-is-accepting-jobs", "marker-names", "marker-levels", "printer-make-and-model"]),
+        ])
+
+    def get_printers(self) -> IPPResponse:
+        """CUPS-Get-Printers: all local queues (for the printer selection in the web UI)."""
+        return self.request(OP_CUPS_GET_PRINTERS, "/", [
+            (TAG_NAME, "requesting-user-name", "mail2print"),
+            (TAG_KEYWORD, "requested-attributes", ["printer-name", "printer-info", "printer-state"]),
         ])

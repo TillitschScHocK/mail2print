@@ -157,3 +157,16 @@ def get_printer_state(client: ipp.IPPClient, printer: str) -> dict:
         "model": a.get("printer-make-and-model", ""),
         "markers": markers,
     }
+
+
+def list_printers(client: ipp.IPPClient) -> list[dict]:
+    """Queues known to CUPS: [{name, info, state}]. Empty list if CUPS is unreachable."""
+    try:
+        resp = client.get_printers()
+    except ipp.IPPError:
+        return []
+    if not resp.ok:
+        return []
+    return [{"name": p.get("printer-name", ""), "info": p.get("printer-info", ""),
+             "state": ipp.PRINTER_STATE_NAMES.get(p.get("printer-state"), "")}
+            for p in resp.printers if p.get("printer-name")]

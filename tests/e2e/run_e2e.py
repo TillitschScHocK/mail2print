@@ -140,6 +140,21 @@ def outputs() -> set[str]:
     return {p.name for p in PRINTED.glob("*.pdf")}
 
 
+def prepare_output_dir() -> None:
+    """cups-pdf writes as 'nobody' into the bind mount: on a Linux host the
+    directory must be world-writable (Docker Desktop hides this). Output of
+    earlier runs is archived, because a fresh CUPS container starts its job
+    ids at 1 again and would overwrite files with the same names."""
+    PRINTED.mkdir(parents=True, exist_ok=True)
+    os.chmod(PRINTED, 0o777)
+    old = list(PRINTED.glob("*.pdf"))
+    if old:
+        archive = OUT / "printed-archive" / time.strftime("%Y%m%d-%H%M%S")
+        archive.mkdir(parents=True, exist_ok=True)
+        for f in old:
+            f.rename(archive / f.name)
+
+
 # ── Scenarios ────────────────────────────────────────────────────────────────
 def parse_status(header: str) -> dict:
     return {k.strip(): int(v) for k, v in re.findall(r"(\w+)=(\d+)", header or "")}
@@ -224,6 +239,7 @@ def run(label: str, only: list[str] | None) -> dict:
     conf_dir.mkdir(parents=True, exist_ok=True)
     purge_mail()
     printer_mode.set_mode("pdf")
+    prepare_output_dir()
     seen_outputs = outputs()
     results: dict[str, dict] = {}
     built: dict[str, object] = {}

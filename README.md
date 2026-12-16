@@ -19,8 +19,75 @@ and the Mail2Print app with a web interface.
   duplicates (same `Message-ID`) are not printed twice.
 - Sender allowlist, optional DKIM/SPF/DMARC check, size/count/rate limits.
 - Optional admin email and webhook (Home Assistant, ntfy, …) on problems.
-- Web UI: dashboard, job history, live log, template editor with preview, printer status via IPP.
+- **Mail view:** put a keyword (e.g. `#mail`) into the subject when forwarding a mail and the *original* mail
+  is printed as a clean one-page overview (subject, sender, recipients, date, text), followed by its
+  attachments. See [Printing the mail itself](#printing-the-mail-itself-mail-view).
+- Web UI: dashboard, job history, live log, template editor with preview, printer status via IPP,
+  **settings editable in the browser** (applied without restart).
 - Job history in SQLite, rotating logs, Docker `HEALTHCHECK`, runs as non-root user.
+
+## Which mails are printed
+
+Only **unread** mails in `IMAP_FOLDER` are looked at. After handling, a mail is marked read (or moved to
+`IMAP_PRINTED_FOLDER`/`IMAP_FAILED_FOLDER`). Every handled mail is also remembered by its `Message-ID` in
+`data/mail2print.db`. Tested in the test environment (`tests/e2e/run_e2e_mailview.py`):
+
+| Situation | Result |
+|---|---|
+| a mail that is already read when it arrives (e.g. opened in a mail client first) | ignored, nothing printed |
+| mail2print restarts after printing | nothing is printed again |
+| a printed mail is moved back to the inbox / marked unread | recognised as duplicate, not printed again, no second confirmation |
+| mails are deleted in the mailbox | nothing happens; new mails print normally |
+| mail2print was stopped while mails arrived | the unread mails are printed on the next start |
+
+To print a mail again, send it again (forwarding creates a new `Message-ID`). The memory is kept for
+`JOB_HISTORY_DAYS` (365); a mail that is marked unread after that would be printed again.
+
+## Printing the mail itself (mail view)
+
+Set `MAILVIEW_KEYWORD` (in `.env` or in the web UI), e.g. `#mail`. When a sender that is **listed in
+`ALLOWED_SENDERS`** sends a mail whose subject contains the keyword, mail2print prints a clean A4 page of the
+mail, then its attachments:
+
+- the header block shows subject, sender, recipients (To/Cc), date and the attachment names of the
+  **original** mail, not of the forwarding mail. Detected: forwarded as attachment (`.eml`), inline forwards of
+  Gmail, Outlook, Thunderbird, Apple Mail and others (German, English, Spanish, French). A mail that is not a
+  forward is printed as it is;
+- text you write above the forwarded part is shown as a short note ("Note from …"), your signature is left out;
+- HTML mails are printed **like a mail client shows them**: tables (invoices, order confirmations), columns,
+  bold text, colours and pictures embedded in the mail. When you forward a mail, the HTML part of the forward is
+  split into your note, the forwarded header block and the original, so the original keeps its layout. The
+  mail's own CSS only applies to the mail text (it cannot hide or change the header block); page backgrounds
+  are left out to save toner. Plain text mails keep their paragraphs, space-aligned text tables are set in a
+  monospace font;
+- safe rendering with WeasyPrint (HTML/CSS only, no JavaScript, no browser): scripts, frames and forms are
+  removed, nothing is read from the file system and nothing is downloaded, unless `MAILVIEW_REMOTE_IMAGES=true`
+  (then only http/https pictures from public hosts, no addresses of the local network, max. 5 MB, no redirects);
+- pictures shown inside the mail text are not printed a second time as attachment;
+- page numbers in the footer, Unicode fonts (DejaVu, Liberation, Carlito) in the image;
+- the confirmation lists the printout as `E-Mail: <subject>`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `MAILVIEW_KEYWORD` | empty (off) | Word in the subject that triggers the mail view. Matched as a whole word, case-insensitive (`#mail` does not match `#mailing`). |
+| `MAILVIEW_ATTACHMENTS` | `true` | Also print the attachments. `false`: only the mail page, attachments are listed as skipped. |
+| `MAILVIEW_LANG` | `auto` | Language of the printout: `auto` (like the confirmation template), `de`, `en`, `es` |
+| `MAILVIEW_REMOTE_IMAGES` | `false` | Download pictures from the internet (shop/company logos). Off: only pictures contained in the mail. |
+| `TZ` | `Europe/Berlin` | Time zone for dates on the printout, in confirmations and logs |
+
+`ALLOW_ALL_SENDERS=true` is not enough for the mail view: the sender has to be listed in `ALLOWED_SENDERS`
+(address or `@domain`). The web UI (*Settings* → *Mail view sample (PDF)*) shows an example printout.
+
+## Settings in the web UI
+
+The *Settings* page edits printing, mail view, security, mailbox and notification settings. They are saved in
+`data/settings.json`, take precedence over `.env` and are picked up by the worker before its next poll, without
+restart. Values set in the UI are marked **UI**; *reset* goes back to the `.env` value. The printer name field
+suggests the queues CUPS knows. Server addresses and passwords stay in `.env` on purpose.
+
+Because the page can change who may print, set `WEBUI_PASSWORD` or keep the port inside a trusted network.
+Changes need a same-origin request (custom header), so other web sites cannot change settings through your
+browser.
 
 ## What "printed" means
 
@@ -181,6 +248,7 @@ reported to the sender as "file format cannot be converted".
 docker compose -f docker-compose.test.yml up -d --build
 pip install -r tests/requirements-dev.txt
 python tests/e2e/run_e2e.py --label mytest     # report in test-output/e2e-mytest.md
+python tests/e2e/run_e2e_mailview.py           # read mails, mail view, UI settings
 pytest                                          # unit tests, no Docker needed
 ```
 
@@ -191,6 +259,8 @@ python tests/e2e/printer_mode.py offline    # also: disabled, rejecting, abort, 
 ```
 
 Nothing in the test environment talks to real mail servers or printers; all credentials in it are dummies.
+On a Linux host the E2E runners make `test-output/printed` world-writable (cups-pdf writes as `nobody`) and
+move PDFs of earlier runs to `test-output/printed-archive/`.
 
 ## Troubleshooting
 
@@ -218,8 +288,8 @@ The job did not finish within `PRINT_TIMEOUT`. Check whether the printer is on a
 
 ### Nothing is printed and the log says "Refusing to process mail"
 
-`ALLOW_ALL_SENDERS=false` is set but `ALLOWED_SENDERS` is empty. Fill in `ALLOWED_SENDERS`. Mails stay unread
-until then.
+`ALLOW_ALL_SENDERS=false` is set but `ALLOWED_SENDERS` is empty. Fill in `ALLOWED_SENDERS` (in `.env` or in
+the web UI, which takes effect within 15 seconds). Mails stay unread until then.
 
 ### Confirmations are not sent: "SMTP server certificate not trusted"
 
@@ -229,6 +299,13 @@ The SMTP certificate is now verified. Use the host name from the certificate in 
 ### The web UI does not open
 
 Make sure port `635` (or `WEBUI_PORT`) is reachable and the container is healthy: `docker compose ps`.
+
+### Security updates
+
+`docker compose build --pull && docker compose up -d` installs the current security updates: the mail2print
+image runs `apt-get upgrade` on every build, and the CUPS image (`drpsychick/airprint-bridge`, which is not
+rebuilt for every Ubuntu update) gets the same update layer in `docker-compose.yml`. Do this regularly, e.g.
+monthly. Python dependencies are pinned in `requirements.txt`; check them with `pip-audit -r requirements.txt`.
 
 ### Upgrading an existing installation
 

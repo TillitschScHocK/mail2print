@@ -2,10 +2,69 @@
 {% block title %}Settings{% endblock %}
 {% block content %}
 
-<div class="mb-6">
-  <h1 class="text-xl font-bold text-gray-900 dark:text-white">Settings</h1>
-  <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">Read-only view of environment variables and printer status.</p>
+<div class="mb-6 flex flex-wrap items-end justify-between gap-3">
+  <div>
+    <h1 class="text-xl font-bold text-gray-900 dark:text-white">Settings</h1>
+    <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">Changes are saved in <span class="font-mono text-xs">data/settings.json</span>, override <span class="font-mono text-xs">.env</span> and apply within one poll interval &ndash; no restart needed.</p>
+  </div>
+  <div class="flex gap-2">
+    <a href="/api/mailview/sample.pdf" target="_blank" class="btn-ghost text-sm px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700">Mail view sample (PDF)</a>
+    <button id="save-btn" onclick="saveSettings()" class="btn-primary">Save changes</button>
+  </div>
 </div>
+
+{% if not protected %}
+<div class="card p-3 mb-5 border-amber-200 dark:border-amber-900 text-xs text-amber-700 dark:text-amber-400">
+  ⚠ The web UI has no password (<span class="font-mono">WEBUI_PASSWORD</span>). Everyone who can reach it can change who may print. Set a password or keep port {{ request.url.port or 635 }} inside a trusted network.
+</div>
+{% endif %}
+
+<div id="settings-form" class="grid lg:grid-cols-2 gap-5 mb-5 items-start">
+  {% for group in fields|map(attribute='group')|unique %}
+  <div class="card p-5">
+    <h2 class="font-semibold text-sm mb-1">{{ group }}</h2>
+    {% if group == 'Mail view' %}
+    <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">Forward a mail to the print address and put the keyword into the subject: the original mail (sender, recipients, date, subject, text) is printed as a clean page. Only for senders listed in ALLOWED_SENDERS.</p>
+    {% else %}<div class="mb-3"></div>{% endif %}
+    <div class="space-y-3">
+    {% for f in fields if f.group == group %}
+      <div data-key="{{ f.key }}" data-type="{{ f.type }}">
+        <div class="flex items-center justify-between gap-2">
+          <label for="f-{{ f.key }}" class="font-mono text-xs text-gray-600 dark:text-gray-300">{{ f.key }}</label>
+          <span class="flex items-center gap-2">
+            {% if f.overridden %}
+            <span class="badge-active" title="Set in the web UI (.env: {{ f.env or 'empty' }})">UI</span>
+            <button type="button" onclick="resetKey('{{ f.key }}')" class="text-xs text-gray-400 hover:text-rose-500" title="Use the value from .env again">reset</button>
+            {% endif %}
+          </span>
+        </div>
+        {% if f.type == 'bool' %}
+          <label class="inline-flex items-center gap-2 mt-1 text-sm cursor-pointer">
+            <input id="f-{{ f.key }}" type="checkbox" class="w-4 h-4 accent-indigo-600" {% if f.value|lower in ('1','true','yes','on') %}checked{% endif %}>
+            <span class="text-xs text-gray-500 dark:text-gray-400">{{ f.desc }}</span>
+          </label>
+        {% elif f.type == 'choice' %}
+          <select id="f-{{ f.key }}" class="input w-full mt-1">
+            {% for c in f.choices %}<option value="{{ c }}" {% if c == f.value %}selected{% endif %}>{{ c }}</option>{% endfor %}
+          </select>
+          <p class="text-xs text-gray-400 mt-1">{{ f.desc }}</p>
+        {% elif f.key == 'ALLOWED_SENDERS' %}
+          <textarea id="f-{{ f.key }}" rows="3" class="input w-full mt-1 font-mono text-xs" placeholder="alice@example.com, @company.com">{{ f.value|replace(',', ', ') }}</textarea>
+          <p class="text-xs text-gray-400 mt-1">{{ f.desc }} &ndash; separated by commas or new lines</p>
+        {% else %}
+          <input id="f-{{ f.key }}" {% if f.type == 'int' %}type="number" min="0"{% else %}type="text"{% endif %}
+            {% if f.key == 'PRINTER_NAME' %}list="printer-list"{% endif %}
+            class="input w-full mt-1 {% if f.type != 'int' %}font-mono text-xs{% endif %}" value="{{ f.value }}"
+            {% if f.key == 'MAILVIEW_KEYWORD' %}placeholder="e.g. #mail (empty = off)"{% elif f.default %}placeholder="default: {{ f.default }}"{% endif %}>
+          <p class="text-xs text-gray-400 mt-1">{{ f.desc }}</p>
+        {% endif %}
+      </div>
+    {% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+<datalist id="printer-list"></datalist>
 
 <div class="grid lg:grid-cols-2 gap-5">
 
@@ -15,7 +74,7 @@
       <svg class="w-4 h-4 text-brand-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/>
       </svg>
-      Environment Variables
+      Connection (.env, read-only)
     </h2>
     <div class="space-y-0 divide-y divide-gray-100 dark:divide-gray-800 text-sm">
       {% for key, val in env.items() %}
@@ -74,6 +133,40 @@
 {% endblock %}
 {% block scripts %}
 <script>
+  function toast(text, ok = true) {
+    const t = document.createElement('div');
+    t.className = 'fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-xl text-white text-sm font-medium shadow-card-lg max-w-md '
+      + (ok ? 'bg-emerald-600' : 'bg-rose-600');
+    t.textContent = text;
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), ok ? 2500 : 6000);
+  }
+  async function postSettings(body) {
+    const r = await fetch('/api/settings', {method: 'POST', body: JSON.stringify(body),
+      headers: {'Content-Type': 'application/json', 'X-Requested-With': 'mail2print'}});
+    const data = await r.json();
+    if (!r.ok) { toast(data.error || 'Could not save', false); return false; }
+    return data;
+  }
+  async function saveSettings() {
+    const values = {};
+    document.querySelectorAll('#settings-form [data-key]').forEach(el => {
+      const input = el.querySelector('input, select, textarea');
+      values[el.dataset.key] = el.dataset.type === 'bool' ? input.checked : input.value;
+    });
+    const data = await postSettings({values});
+    if (data) { toast('Saved – applies with the next poll'); setTimeout(() => location.reload(), 900); }
+  }
+  async function resetKey(key) {
+    const data = await postSettings({reset: [key]});
+    if (data) { toast(key + ' uses the .env value again'); setTimeout(() => location.reload(), 900); }
+  }
+  fetch('/api/printers').then(r => r.json()).then(d => {
+    const dl = document.getElementById('printer-list');
+    (d.printers || []).forEach(p => { const o = document.createElement('option'); o.value = p.name;
+      o.label = [p.info, p.state].filter(Boolean).join(' · '); dl.appendChild(o); });
+  }).catch(() => {});
+
   function copyVal(val) {
     navigator.clipboard.writeText(val).then(() => {
       const t = document.createElement('div');

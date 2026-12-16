@@ -48,7 +48,9 @@
     "canceled": "Druck storniert",
     "timeout": "keine Rückmeldung vom Drucker",
     "state_unknown": "Status konnte nicht ermittelt werden",
-    "internal_error": "interner Fehler"
+    "internal_error": "interner Fehler",
+    "mailview_only": "Nur der Mailtext wurde gedruckt (Anhänge ausgeschaltet)",
+    "render_failed": "Mailansicht konnte nicht erstellt werden"
   } -%}
 {%- set original_subject = subject -%}
 {%- set subject = T['subj_' ~ overall] ~ ": " ~ subject -%}

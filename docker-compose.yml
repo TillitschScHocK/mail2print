@@ -29,7 +29,14 @@ services:
     restart: "no"
 
   cups:
-    image: drpsychick/airprint-bridge:latest
+    # The upstream image is not rebuilt for every Ubuntu security update, so the
+    # updates are installed on top (refresh: docker compose build --pull cups).
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM drpsychick/airprint-bridge:latest
+        RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
+    image: mail2print-cups:latest
     container_name: cups
     restart: unless-stopped
     network_mode: host
@@ -71,6 +78,8 @@ services:
       - cups
     environment:
       - CUPS_SERVER=localhost
+      # Time zone for logs, confirmations and the mail view printout
+      - TZ=${TZ:-Europe/Berlin}
       - PRINTER_NAME=${PRINTER_NAME:?Set PRINTER_NAME in .env}
       - PRINT_TIMEOUT=${PRINT_TIMEOUT:-300}
       - IMAP_SERVER=${IMAP_SERVER:?Set IMAP_SERVER in .env}
@@ -99,6 +108,10 @@ services:
       - MAX_ATTACHMENT_MB=${MAX_ATTACHMENT_MB:-25}
       - MAX_ATTACHMENTS_PER_MAIL=${MAX_ATTACHMENTS_PER_MAIL:-20}
       - MAX_JOBS_PER_SENDER_PER_HOUR=${MAX_JOBS_PER_SENDER_PER_HOUR:-0}
+      - MAILVIEW_KEYWORD=${MAILVIEW_KEYWORD:-}
+      - MAILVIEW_ATTACHMENTS=${MAILVIEW_ATTACHMENTS:-true}
+      - MAILVIEW_LANG=${MAILVIEW_LANG:-auto}
+      - MAILVIEW_REMOTE_IMAGES=${MAILVIEW_REMOTE_IMAGES:-false}
       - ADMIN_EMAIL=${ADMIN_EMAIL:-}
       - NOTIFY_WEBHOOK_URL=${NOTIFY_WEBHOOK_URL:-}
       - WEBUI_ENABLED=${WEBUI_ENABLED:-true}
